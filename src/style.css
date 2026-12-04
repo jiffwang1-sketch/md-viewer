@@ -91,6 +91,12 @@ body {
   }
 }
 
+/* 超大文档：跳过屏幕外块的布局与绘制，滚动不卡 */
+.md-body.large > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
 h1, h2, h3, h4, h5, h6 {
   color: var(--fg);
   font-weight: 650;

@@ -7,14 +7,94 @@ namespace MdViewer
 {
     internal static class MdRenderer
     {
-        private static readonly MarkdownPipeline Pipeline =
+        private static readonly MarkdownPipeline StandardPipeline =
             new MarkdownPipelineBuilder()
-                .UseAdvancedExtensions()
+                .UsePipeTables()
+                .UseAutoIdentifiers()
+                .UseEmphasisExtras()
+                .UseTaskLists()
+                .UseAutoLinks()
+                .UseFootnotes()
                 .Build();
+
+        // AutoIdentifiers 对大量标题是 O(n²) 级别（实测 1.5 万标题 11 秒），
+        // 大文件关闭它换速度；目录用 UiScript 的 fallback id 即可。
+        private static readonly MarkdownPipeline LargePipeline =
+            new MarkdownPipelineBuilder()
+                .UsePipeTables()
+                .UseEmphasisExtras()
+                .UseTaskLists()
+                .UseAutoLinks()
+                .UseFootnotes()
+                .Build();
+
+        public static void Warmup()
+        {
+            try
+            {
+                Markdown.ToHtml("# warmup\n\nHello **world** and `code`.", StandardPipeline);
+            }
+            catch { }
+        }
+
+        public sealed class RenderedDoc
+        {
+            public string FullPath;
+            public string Html;
+            public bool Large;
+            public long RenderMs;
+        }
+
+        // 启动即开工：读文件 + 渲染都在后台线程跑，等 WebView2 起来时正文已经好了
+        public static RenderedDoc PrepareFile(string path)
+        {
+            string full = System.IO.Path.GetFullPath(path);
+            string text;
+            using (var reader = new StreamReader(full, new System.Text.UTF8Encoding(false, false), true))
+                text = reader.ReadToEnd();
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            string html = Render(text);
+            return new RenderedDoc
+            {
+                FullPath = full,
+                Html = html,
+                Large = text.Length > 1000000,
+                RenderMs = sw.ElapsedMilliseconds
+            };
+        }
 
         public static string Render(string markdown)
         {
-            string body = Markdown.ToHtml(markdown ?? "", Pipeline);
+            string text = markdown ?? "";
+            var pipe = text.Length > 1000000 ? LargePipeline : StandardPipeline;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            string body = Markdown.ToHtml(text, pipe);
+            long parseMs = sw.ElapsedMilliseconds;
+            sw.Restart();
+            string html = Wrap(body, text.Length > 1000000);
+            long wrapMs = sw.ElapsedMilliseconds;
+            if (Program.Verbose)
+            {
+                try
+                {
+                    File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-error.log"),
+                        "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] render-split: body=" + body.Length +
+                        " parse=" + parseMs + "ms wrap=" + wrapMs + "ms" + Environment.NewLine);
+                }
+                catch { }
+            }
+            return html;
+        }
+
+        public static string Loading(string name)
+        {
+            string body =
+                "<div style=\"max-width:640px;margin:16vh auto 0;padding:0 32px\">" +
+                "<p style=\"font-size:14px;color:#8a8f98;margin-bottom:8px\">正在渲染</p>" +
+                "<p style=\"font-size:15px;font-weight:600;word-break:break-all\">" +
+                System.Net.WebUtility.HtmlEncode(name) + "</p>" +
+                "</div>";
             return Wrap(body);
         }
 
@@ -36,16 +116,26 @@ namespace MdViewer
             return Wrap(body);
         }
 
-        private static string Wrap(string body)
+        private static string Wrap(string body, bool large = false)
         {
             string css = LoadCss();
+            // 大文件：Prism 改成按需高亮（全量高亮 1.5 万代码块会卡），并给块加
+            // content-visibility 让浏览器跳过屏幕外布局。
+            string lazyHead = large ? "<script>window.Prism={manual:true};</script>" : "";
+            string lazyTail = large
+                ? "<script>(function(){var codes=document.querySelectorAll('pre code[class*=\"language-\"]');" +
+                  "if(!window.Prism||!('IntersectionObserver' in window))return;" +
+                  "var io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){" +
+                  "io.unobserve(en.target);try{Prism.highlightElement(en.target);}catch(e){}}});},{rootMargin:'400px'});" +
+                  "for(var i=0;i<codes.length;i++)io.observe(codes[i]);})();</script>"
+                : "";
             return
                 "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
                 "<base href=\"https://md.local/\">" +
                 "<script>try{if(localStorage.getItem('mdviewer-theme')==='dark')document.documentElement.className='dark';}catch(e){}</script>" +
                 "<style>" + css + "</style></head>" +
-                "<body><main class=\"md-body\">" + body + "</main>" +
+                "<body><main class=\"md-body" + (large ? " large" : "") + "\">" + body + "</main>" +
                 "<div class=\"md-tools\">" +
                 "<button id=\"md-toc-toggle\" type=\"button\" title=\"目录\">&#9776;</button>" +
                 "<button id=\"md-theme\" type=\"button\" title=\"切换深浅色\">&#9789;</button>" +
@@ -60,7 +150,9 @@ namespace MdViewer
                 "</div>" +
                 "<script>" + FindScript + "</script>" +
                 "<script>" + UiScript + "</script>" +
+                lazyHead +
                 "<script>" + LoadPrism() + "</script>" +
+                lazyTail +
                 "</body></html>";
         }
 

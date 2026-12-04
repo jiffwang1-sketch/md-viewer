@@ -20,52 +20,100 @@ namespace MdViewer
         private string _mappedFolder;
         private bool _ready;
 
-        public ViewerForm(string path)
+        private readonly Task<CoreWebView2Environment> _envTask;
+        private Task<MdRenderer.RenderedDoc> _docTask;
+        private Task<CoreWebView2> _coreTask;
+        private string _pendingPath;
+
+        public ViewerForm(string path) : this(path, null) { }
+
+        public ViewerForm(string path, Task<CoreWebView2Environment> envTask)
         {
             Text = "md-viewer";
+            _envTask = envTask;
             ClientSize = new Size(1024, 768);
             MinimumSize = new Size(480, 360);
             StartPosition = FormStartPosition.CenterScreen;
             AllowDrop = true;
             KeyPreview = true;
 
-            try
-            {
-                this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            }
-            catch { }
+            // 图标解析要 60ms 上下，不挡住窗口出现：后台取，取回来再换
+            LoadIconAsync();
 
             _webView = new WebView2 { Dock = DockStyle.Fill };
             Controls.Add(_webView);
 
-            Load += async (s, e) => await InitializeAsync(path);
+            // 内核启动（约 300ms）不等窗口显示才开始：句柄一建好就并行跑起来
+            KickCoreInit();
+
+            // 读文件 + 渲染在后台先跑，WebView2 起来时正文往往已经备好
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                _pendingPath = Path.GetFullPath(path);
+                _docTask = Task.Run(() => MdRenderer.PrepareFile(_pendingPath));
+            }
+
+            // 窗口立即显示（允许闪一下）；大文件额外先挂「正在渲染」页
+            Load += async (s, e) =>
+            {
+#pragma warning disable 4014 // 故意不等待：后台预热，失败无所谓
+                Task.Run(() => MdRenderer.Warmup());
+#pragma warning restore 4014
+                await InitializeAsync(path);
+            };
             DragEnter += OnDragEnter;
             DragDrop += OnDragDrop;
             KeyDown += OnKeyDown;
+        }
+
+        private void LoadIconAsync()
+        {
+            string exe = Application.ExecutablePath;
+            Task.Run(() =>
+            {
+                try
+                {
+                    using (var ico = Icon.ExtractAssociatedIcon(exe))
+                    {
+                        if (ico == null) return;
+                        var copy = (Icon)ico.Clone();
+                        BeginInvoke((Action)(() =>
+                        {
+                            try { if (!IsDisposed) Icon = copy; }
+                            catch { }
+                        }));
+                    }
+                }
+                catch { }
+            });
+        }
+
+        internal static Task<CoreWebView2Environment> CreateEnvironmentAsync()
+        {
+            string dataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "MdViewer", "WebView2");
+            try
+            {
+                Directory.CreateDirectory(dataDir);
+            }
+            catch
+            {
+                dataDir = Path.Combine(
+                    AppDomain.CurrentDomain.BaseDirectory, ".data", "WebView2");
+                Directory.CreateDirectory(dataDir);
+            }
+            return CoreWebView2Environment.CreateAsync(null, dataDir);
         }
 
         private async Task InitializeAsync(string path)
         {
             try
             {
-                string dataDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "MdViewer", "WebView2");
-                try
-                {
-                    Directory.CreateDirectory(dataDir);
-                }
-                catch
-                {
-                    dataDir = Path.Combine(
-                        AppDomain.CurrentDomain.BaseDirectory, ".data", "WebView2");
-                    Directory.CreateDirectory(dataDir);
-                }
+                Log("timing", new Exception("init-start t=" + Program.Boot.ElapsedMilliseconds));
+                var core = await EnsureCoreAsync();
+                Log("timing", new Exception("ensure-done t=" + Program.Boot.ElapsedMilliseconds));
 
-                var environment = await CoreWebView2Environment.CreateAsync(null, dataDir);
-                await _webView.EnsureCoreWebView2Async(environment);
-
-                var core = _webView.CoreWebView2;
                 var settings = core.Settings;
                 settings.IsStatusBarEnabled = false;
                 settings.AreDevToolsEnabled = false;
@@ -89,7 +137,7 @@ namespace MdViewer
                 };
                 core.NavigationCompleted += (s, e) =>
                 {
-                    Log("nav-done", new Exception("status=" + e.WebErrorStatus + " ok=" + e.IsSuccess));
+                    Log("nav-done", new Exception("status=" + e.WebErrorStatus + " ok=" + e.IsSuccess + " t=" + Program.Boot.ElapsedMilliseconds));
                     if (e.IsSuccess)
                         core.ExecuteScriptAsync("window.scrollTo(0, 0);");
                 };
@@ -113,6 +161,29 @@ namespace MdViewer
             }
         }
 
+        // 内核启动约 300ms，不跟着 Load 事件走：句柄一建好就开始，和窗口显示并行
+        private void KickCoreInit()
+        {
+            if (IsHandleCreated) _coreTask = EnsureCoreAsync();
+            else HandleCreated += (s, e) =>
+            {
+                if (_coreTask == null) _coreTask = EnsureCoreAsync();
+            };
+        }
+
+        private Task<CoreWebView2> EnsureCoreAsync()
+        {
+            return _coreTask ?? (_coreTask = DoEnsureCoreAsync());
+        }
+
+        private async Task<CoreWebView2> DoEnsureCoreAsync()
+        {
+            var environment = await (_envTask ?? CreateEnvironmentAsync());
+            Log("timing", new Exception("env-ready t=" + Program.Boot.ElapsedMilliseconds));
+            await _webView.EnsureCoreWebView2Async(environment);
+            return _webView.CoreWebView2;
+        }
+
         private void ShowWelcome()
         {
             Text = "md-viewer";
@@ -131,7 +202,7 @@ namespace MdViewer
             Navigate(MdRenderer.Error(message));
         }
 
-        private void LoadFile(string path)
+        private async void LoadFile(string path)
         {
             if (!_ready) return;
 
@@ -144,15 +215,37 @@ namespace MdViewer
             try
             {
                 string full = Path.GetFullPath(path);
-                string text;
-                using (var reader = new StreamReader(full, new UTF8Encoding(false, false), true))
-                    text = reader.ReadToEnd();
+                bool firstLoad = _currentPath == null &&
+                                 string.Equals(full, _pendingPath, StringComparison.OrdinalIgnoreCase);
 
-                _currentPath = full;
-                Text = Path.GetFileName(full) + " — md-viewer";
+                MdRenderer.RenderedDoc doc;
+                if (firstLoad && _docTask != null)
+                {
+                    // 启动时已在后台渲染的那份，直接用
+                    doc = await _docTask;
+                    Log("timing", new Exception("doc-ready t=" + Program.Boot.ElapsedMilliseconds +
+                        " render=" + doc.RenderMs + "ms"));
+                }
+                else
+                {
+                    _currentPath = full;
+                    Text = Path.GetFileName(full) + " — md-viewer";
+                    MapFolder(Path.GetDirectoryName(full));
 
-                MapFolder(Path.GetDirectoryName(full));
-                Navigate(MdRenderer.Render(text));
+                    bool largeHint = new FileInfo(full).Length > 1024 * 1024;
+                    if (largeHint)
+                        Navigate(MdRenderer.Loading(Path.GetFileName(full)));
+
+                    var sw = Stopwatch.StartNew();
+                    doc = await Task.Run(() => MdRenderer.PrepareFile(full));
+                    Log("markdig-ms", new Exception("render in " + sw.ElapsedMilliseconds + "ms"));
+                }
+
+                _currentPath = doc.FullPath;
+                Text = Path.GetFileName(doc.FullPath) + " — md-viewer";
+                MapFolder(Path.GetDirectoryName(doc.FullPath));
+
+                Navigate(doc.Html);
             }
             catch (Exception ex)
             {
@@ -177,12 +270,36 @@ namespace MdViewer
 
         private void Navigate(string html)
         {
-            try { _webView.NavigateToString(html); }
+            try
+            {
+                // NavigateToString 的 HTML 有 2MB 上限，超过会白屏；大文件写临时文件再导航。
+                if (html.Length < 1500000)
+                {
+                    _webView.NavigateToString(html);
+                    return;
+                }
+
+                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-temp");
+                Directory.CreateDirectory(dir);
+                foreach (string old in Directory.GetFiles(dir, "*.html"))
+                {
+                    try { File.Delete(old); } catch { }
+                }
+
+                string file = Path.Combine(dir, "doc-" + Process.GetCurrentProcess().Id + ".html");
+                File.WriteAllText(file, html, new UTF8Encoding(false));
+                _webView.Source = new Uri(file);
+            }
             catch (Exception ex) { Log("navigate", ex); }
         }
 
         private static void Log(string tag, Exception ex)
         {
+            // 只记错误；启动计时这类诊断日志放到 verbose 模式下
+            bool verbose = Program.Verbose;
+            if (!verbose && tag == "timing") return;
+            if (!verbose && tag == "nav-start") return;
+            if (!verbose && tag == "markdig-ms") return;
             try
             {
                 File.AppendAllText(
