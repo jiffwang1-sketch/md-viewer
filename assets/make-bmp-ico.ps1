@@ -1,6 +1,6 @@
 param(
-    [string]$Src = "E:\DSH\projects\md-viewer\assets\mdviewer.ico",
-    [string]$Dst = "E:\DSH\projects\md-viewer\assets\mdviewer-bmp.ico"
+    [string]$Src = (Join-Path $PSScriptRoot "mdviewer.ico"),
+    [string]$Dst = (Join-Path $PSScriptRoot "mdviewer-bmp.ico")
 )
 
 Add-Type -AssemblyName System.Drawing
