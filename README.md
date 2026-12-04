@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 编译要 8 个 dll，脚本按这个顺序找：
 
 1. `pkgs\<包名>\...` —— 本地开发用，手动把 NuGet 的 nupkg 解压到这里（共 69MB，所以不进仓库）
-2. `tests\` —— 仓库里带了一份 dll 副本，新克隆的机器走这条，无需联网
+2. `vendor\deps\` —— 仓库里带了一份 dll 副本，新克隆的机器走这条，无需联网
 
 两边都找不到才会报错，并列出缺哪几个。
 

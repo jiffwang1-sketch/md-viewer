@@ -12,7 +12,7 @@ if (!(Test-Path $csc)) { throw "找不到 csc.exe：$csc" }
 Get-Process MdViewer -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 
-# 准备依赖。两条路，先试 pkgs\（本地开发用），没有就退到 tests\ 里的 dll 副本。
+# 准备依赖。两条路，先试 pkgs\（本地开发用），没有就退到 vendor\deps\ 里的 dll 副本。
 # 这样新克隆下来的仓库（pkgs\ 被 gitignore 掉了，69MB 不进仓库）也能直接构建。
 New-Item -ItemType Directory -Force -Path $lib, $out | Out-Null
 
@@ -30,17 +30,17 @@ $depMap = @(
 $missing = @()
 foreach ($dep in $depMap) {
     $fromPkg  = Join-Path $pkgs $dep.Pkg
-    $fromTest = Join-Path (Join-Path $root "tests") $dep.Name
+    $fromVend = Join-Path (Join-Path $root "vendor\deps") $dep.Name
     if (Test-Path $fromPkg) {
         Copy-Item $fromPkg $lib -Force
-    } elseif (Test-Path $fromTest) {
-        Copy-Item $fromTest $lib -Force
+    } elseif (Test-Path $fromVend) {
+        Copy-Item $fromVend $lib -Force
     } else {
         $missing += $dep.Name
     }
 }
 if ($missing.Count -gt 0) {
-    throw ("缺少依赖：" + ($missing -join ", ") + "`n从 NuGet 下载对应 nupkg 解压到 pkgs\，或把它们放进 tests\")
+    throw ("缺少依赖：" + ($missing -join ", ") + "`n从 NuGet 下载对应 nupkg 解压到 pkgs\，或把它们放进 vendor\deps\")
 }
 
 $sources = Get-ChildItem $src -Filter *.cs | ForEach-Object { $_.FullName }
