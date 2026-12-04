@@ -7,6 +7,9 @@ namespace MdViewer
 {
     internal static class MdRenderer
     {
+        // 走大文件管线（关掉 AutoIdentifiers、按需高亮）的阈值：按字符算
+        public const int LargeCharThreshold = 1000000;
+
         private static readonly MarkdownPipeline StandardPipeline =
             new MarkdownPipelineBuilder()
                 .UsePipeTables()
@@ -59,7 +62,7 @@ namespace MdViewer
             {
                 FullPath = full,
                 Html = html,
-                Large = text.Length > 1000000,
+                Large = text.Length > LargeCharThreshold,
                 RenderMs = sw.ElapsedMilliseconds
             };
         }
@@ -67,12 +70,12 @@ namespace MdViewer
         public static string Render(string markdown)
         {
             string text = markdown ?? "";
-            var pipe = text.Length > 1000000 ? LargePipeline : StandardPipeline;
+            var pipe = text.Length > LargeCharThreshold ? LargePipeline : StandardPipeline;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             string body = Markdown.ToHtml(text, pipe);
             long parseMs = sw.ElapsedMilliseconds;
             sw.Restart();
-            string html = Wrap(body, text.Length > 1000000);
+            string html = Wrap(body, text.Length > LargeCharThreshold);
             long wrapMs = sw.ElapsedMilliseconds;
             if (Program.Verbose)
             {
@@ -163,14 +166,20 @@ namespace MdViewer
   var main = document.querySelector('main.md-body');
   var hits = [];
   var active = -1;
-  var saved = null;
+  var savedScroll = null;
+  var timer = null;
 
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
+  // 只把高亮的 mark 换回文本，别重建整个 DOM：7.9MB 文件重建一次要好几秒
   function restore() {
-    if (saved === null) return;
-    main.innerHTML = saved.html;
-    window.scrollTo(0, saved.scrollY);
+    var marks = main.querySelectorAll('mark.md-find-hit');
+    for (var i = marks.length - 1; i >= 0; i--) {
+      var m = marks[i];
+      if (!m.parentNode) continue;
+      m.parentNode.replaceChild(document.createTextNode(m.textContent), m);
+    }
+    if (savedScroll !== null) { window.scrollTo(0, savedScroll); savedScroll = null; }
   }
 
   function highlight(query) {
@@ -222,7 +231,6 @@ namespace MdViewer
   }
 
   function run() {
-    if (saved === null) saved = { html: main.innerHTML, scrollY: window.scrollY };
     restore();
     hits = []; active = -1;
     if (!input.value) { count.textContent = ''; return; }
@@ -230,8 +238,14 @@ namespace MdViewer
     if (hits.length) activate(0, true);
   }
 
+  // 打字时别每敲一个键就全文档重扫（7.9MB 会卡），停手 180ms 再搜
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function () { timer = null; run(); }, 180);
+  }
+
   function show() {
-    if (saved === null) saved = { html: main.innerHTML, scrollY: window.scrollY };
+    if (savedScroll === null) savedScroll = window.scrollY;
     bar.hidden = false;
     input.focus();
     input.select();
@@ -239,13 +253,13 @@ namespace MdViewer
 
   function hide() {
     bar.hidden = true;
+    if (timer) { clearTimeout(timer); timer = null; }
     restore();
-    saved = null;
     hits = []; active = -1; count.textContent = '';
     input.value = '';
   }
 
-  input.addEventListener('input', run);
+  input.addEventListener('input', schedule);
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') {
       e.preventDefault();

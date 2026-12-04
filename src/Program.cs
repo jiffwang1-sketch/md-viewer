@@ -15,8 +15,6 @@ namespace MdViewer
         [STAThread]
         private static void Main(string[] args)
         {
-            bool hasFile = args.Length > 0;
-
             AppDomain.CurrentDomain.UnhandledException += (s, e) => CrashLog(e.ExceptionObject as Exception);
             Application.ThreadException += (s, e) => CrashLog(e.Exception);
 
@@ -93,12 +91,15 @@ namespace MdViewer
 
         private static Assembly OnResolve(object sender, ResolveEventArgs e)
         {
-            try
+            if (Verbose)
             {
-                File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-resolve.log"),
-                    "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] name=" + e.Name + " dir=" + (_runtimeDir ?? "NULL") + Environment.NewLine);
+                try
+                {
+                    File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-resolve.log"),
+                        "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] name=" + e.Name + " dir=" + (_runtimeDir ?? "NULL") + Environment.NewLine);
+                }
+                catch { }
             }
-            catch { }
             if (_runtimeDir == null) return null;
             try
             {

@@ -18,6 +18,7 @@ namespace MdViewer
         private readonly WebView2 _webView;
         private string _currentPath;
         private string _mappedFolder;
+        private string _tempFile;
         private bool _ready;
 
         private readonly Task<CoreWebView2Environment> _envTask;
@@ -64,6 +65,15 @@ namespace MdViewer
             DragEnter += OnDragEnter;
             DragDrop += OnDragDrop;
             KeyDown += OnKeyDown;
+            FormClosed += (s, e) => CleanupTemp();
+        }
+
+        // 退出时删掉自己那份临时 html（大文件才会有）
+        private void CleanupTemp()
+        {
+            if (_tempFile == null) return;
+            try { File.Delete(_tempFile); } catch { }
+            _tempFile = null;
         }
 
         private void LoadIconAsync()
@@ -232,7 +242,9 @@ namespace MdViewer
                     Text = Path.GetFileName(full) + " — md-viewer";
                     MapFolder(Path.GetDirectoryName(full));
 
-                    bool largeHint = new FileInfo(full).Length > 1024 * 1024;
+                    // 此时还没读文件，只能按字节数估。UTF-8 下一个字符最多 3 字节，
+                    // 所以「字节数 > 阈值」只会多挂加载页（无害），不会漏挂。
+                    bool largeHint = new FileInfo(full).Length > MdRenderer.LargeCharThreshold;
                     if (largeHint)
                         Navigate(MdRenderer.Loading(Path.GetFileName(full)));
 
@@ -260,7 +272,7 @@ namespace MdViewer
             folder = Path.GetFullPath(folder);
             if (string.Equals(_mappedFolder, folder, StringComparison.OrdinalIgnoreCase)) return;
 
-            if (_mappedFolder != null)
+            if (_mappedFolder != null && _webView.CoreWebView2 != null)
                 _webView.CoreWebView2.ClearVirtualHostNameToFolderMapping(LocalHost);
 
             _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
@@ -281,16 +293,34 @@ namespace MdViewer
 
                 string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-temp");
                 Directory.CreateDirectory(dir);
-                foreach (string old in Directory.GetFiles(dir, "*.html"))
-                {
-                    try { File.Delete(old); } catch { }
-                }
+                CleanStaleTemp(dir);
 
                 string file = Path.Combine(dir, "doc-" + Process.GetCurrentProcess().Id + ".html");
                 File.WriteAllText(file, html, new UTF8Encoding(false));
+                _tempFile = file;
                 _webView.Source = new Uri(file);
             }
             catch (Exception ex) { Log("navigate", ex); }
+        }
+
+        // 只清没人用的临时文件：别的 MdViewer 进程正在显示的那份不能删
+        private static void CleanStaleTemp(string dir)
+        {
+            int self = Process.GetCurrentProcess().Id;
+            foreach (string old in Directory.GetFiles(dir, "doc-*.html"))
+            {
+                string name = Path.GetFileNameWithoutExtension(old);
+                int pid;
+                if (!int.TryParse(name.Substring(4), out pid)) continue;
+                if (pid == self) continue;
+
+                bool alive;
+                try { using (Process.GetProcessById(pid)) { alive = true; } }
+                catch { alive = false; }
+                if (alive) continue;
+
+                try { File.Delete(old); } catch { }
+            }
         }
 
         private static void Log(string tag, Exception ex)
@@ -367,8 +397,14 @@ namespace MdViewer
 
         private static bool IsMarkdown(string path)
         {
+            // 不能用 Contains：空字符串对任何串都返回 true，无扩展名的文件会被误收
             string ext = Path.GetExtension(path).ToLowerInvariant();
-            return MdExtensions.Contains(ext);
+            if (ext.Length == 0) return false;
+            foreach (string one in MdExtensions.Split(';'))
+            {
+                if (one.Length > 0 && one == ext) return true;
+            }
+            return false;
         }
 
         private static void OpenExternal(string uri)
