@@ -43,8 +43,14 @@ namespace MdViewer
                 "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
                 "<base href=\"https://md.local/\">" +
+                "<script>try{if(localStorage.getItem('mdviewer-theme')==='dark')document.documentElement.className='dark';}catch(e){}</script>" +
                 "<style>" + css + "</style></head>" +
                 "<body><main class=\"md-body\">" + body + "</main>" +
+                "<div class=\"md-tools\">" +
+                "<button id=\"md-toc-toggle\" type=\"button\" title=\"目录\">&#9776;</button>" +
+                "<button id=\"md-theme\" type=\"button\" title=\"切换深浅色\">&#9789;</button>" +
+                "</div>" +
+                "<div id=\"md-toc\" class=\"md-toc\" hidden></div>" +
                 "<div id=\"md-find\" class=\"md-find\" hidden>" +
                 "<input id=\"md-find-input\" type=\"text\" placeholder=\"搜索…\" spellcheck=\"false\" />" +
                 "<span id=\"md-find-count\"></span>" +
@@ -53,6 +59,7 @@ namespace MdViewer
                 "<button id=\"md-find-close\" type=\"button\" title=\"关闭\">&#215;</button>" +
                 "</div>" +
                 "<script>" + FindScript + "</script>" +
+                "<script>" + UiScript + "</script>" +
                 "</body></html>";
         }
 
@@ -165,6 +172,69 @@ namespace MdViewer
     }
   });
   window.mdFind = { show: show, hide: hide };
+})();";
+
+        private const string UiScript = @"(function () {
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('md-theme');
+  function applyTheme(theme) {
+    if (theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+    themeBtn.textContent = theme === 'dark' ? '\u2600' : '\u263e';
+    try { localStorage.setItem('mdviewer-theme', theme); } catch (e) {}
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('mdviewer-theme'); } catch (e) {}
+  if (saved !== 'dark' && saved !== 'light') {
+    saved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  }
+  applyTheme(saved);
+  themeBtn.addEventListener('click', function () {
+    applyTheme(root.classList.contains('dark') ? 'light' : 'dark');
+  });
+
+  var tocBtn = document.getElementById('md-toc-toggle');
+  var toc = document.getElementById('md-toc');
+  var main = document.querySelector('main.md-body');
+  var heads = main ? main.querySelectorAll('h1, h2, h3, h4, h5, h6') : [];
+  if (!heads.length) {
+    tocBtn.style.display = 'none';
+    return;
+  }
+  var links = [];
+  for (var i = 0; i < heads.length; i++) {
+    var h = heads[i];
+    if (!h.id) h.id = 'md-h-' + i;
+    var a = document.createElement('a');
+    a.href = '#' + h.id;
+    a.textContent = h.textContent;
+    a.className = 'lv' + h.tagName.charAt(1);
+    a.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      var target = document.getElementById(this.getAttribute('href').slice(1));
+      if (target) {
+        var top = target.getBoundingClientRect().top + window.scrollY - 16;
+        window.scrollTo({ top: top, behavior: 'smooth' });
+      }
+    });
+    links.push(a);
+    toc.appendChild(a);
+  }
+  tocBtn.addEventListener('click', function () {
+    toc.hidden = !toc.hidden;
+    tocBtn.classList.toggle('on', !toc.hidden);
+    document.documentElement.classList.toggle('toc-open', !toc.hidden);
+  });
+  function spy() {
+    var current = null;
+    for (var j = 0; j < heads.length; j++) {
+      if (heads[j].getBoundingClientRect().top <= 96) current = links[j];
+    }
+    for (var k = 0; k < links.length; k++)
+      links[k].classList.toggle('active', links[k] === current);
+  }
+  window.addEventListener('scroll', spy, { passive: true });
+  spy();
 })();";
 
         private static string LoadCss()
