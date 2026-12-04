@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -21,10 +22,18 @@ namespace MdViewer
         private string _tempFile;
         private bool _ready;
 
-        private readonly Task<CoreWebView2Environment> _envTask;
+        private Task<CoreWebView2Environment> _envTask;
         private Task<MdRenderer.RenderedDoc> _docTask;
         private Task<CoreWebView2> _coreTask;
         private string _pendingPath;
+        private string _fallbackDir;
+
+        // 兜底数据目录和临时 html 共用的父目录。放 exe 旁边而不是 %TEMP%：
+        // 会话进程是 Low 完整性，写用户 Temp 会被拒（UnauthorizedAccessException）。
+        internal static string TempDir
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-temp"); }
+        }
 
         public ViewerForm(string path) : this(path, null) { }
 
@@ -66,14 +75,35 @@ namespace MdViewer
             DragDrop += OnDragDrop;
             KeyDown += OnKeyDown;
             FormClosed += (s, e) => CleanupTemp();
+
+            // 上次被强杀/崩溃留下的临时文件和兜底数据目录，趁启动顺手扫掉。
+            // 放后台：删不掉也无所谓，不能拖慢窗口出现。
+#pragma warning disable 4014
+            Task.Run(() =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(TempDir);
+                    CleanStaleTemp(TempDir);
+                }
+                catch { }
+            });
+#pragma warning restore 4014
         }
 
-        // 退出时删掉自己那份临时 html（大文件才会有）
+        // 退出时删掉自己那份临时 html（大文件才会有），以及兜底数据目录
         private void CleanupTemp()
         {
-            if (_tempFile == null) return;
-            try { File.Delete(_tempFile); } catch { }
-            _tempFile = null;
+            if (_tempFile != null)
+            {
+                try { File.Delete(_tempFile); } catch { }
+                _tempFile = null;
+            }
+            if (_fallbackDir != null)
+            {
+                try { Directory.Delete(_fallbackDir, true); } catch { }
+                _fallbackDir = null;
+            }
         }
 
         private void LoadIconAsync()
@@ -98,17 +128,24 @@ namespace MdViewer
             });
         }
 
-        internal static Task<CoreWebView2Environment> CreateEnvironmentAsync()
+        // 数据目录：正常情况用 LocalAppData；传 overrideDir 时走指定目录（磁盘被占用时的兜底）
+        internal static Task<CoreWebView2Environment> CreateEnvironmentAsync(string overrideDir = null)
         {
+            if (overrideDir != null)
+            {
+                Directory.CreateDirectory(overrideDir);
+                return CoreWebView2Environment.CreateAsync(null, overrideDir);
+            }
+
             string dataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "MdViewer", "WebView2");
-            try
+            if (!CanWrite(dataDir))
             {
-                Directory.CreateDirectory(dataDir);
-            }
-            catch
-            {
+                // 写不进 %LocalAppData% 不是异常，是权限规则：本程序常被放在
+                // Low 完整性目录（如带沙箱标签的盘）里启动，Windows 的
+                // no-write-up 规则让低完整性进程写不了 Medium 的 LocalAppData。
+                // 这时退到 exe 旁边——那棵树自己能写。
                 dataDir = Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory, ".data", "WebView2");
                 Directory.CreateDirectory(dataDir);
@@ -116,12 +153,28 @@ namespace MdViewer
             return CoreWebView2Environment.CreateAsync(null, dataDir);
         }
 
+        // 能不能真写进去。不能只靠 CreateDirectory 判断：目录已存在时它对
+        // 低完整性进程也「静默成功」，而写文件才抛 UnauthorizedAccessException。
+        // 判错了会把 WebView2 指向一个写不了的 profile，最终报 0x8000FFFF。
+        private static bool CanWrite(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".wtest-" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(probe, "x");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
         private async Task InitializeAsync(string path)
         {
             try
             {
                 Log("timing", new Exception("init-start t=" + Program.Boot.ElapsedMilliseconds));
-                var core = await EnsureCoreAsync();
+                var core = await EnsureCoreWithFallbackAsync();
                 Log("timing", new Exception("ensure-done t=" + Program.Boot.ElapsedMilliseconds));
 
                 var settings = core.Settings;
@@ -189,9 +242,60 @@ namespace MdViewer
         private async Task<CoreWebView2> DoEnsureCoreAsync()
         {
             var environment = await (_envTask ?? CreateEnvironmentAsync());
-            Log("timing", new Exception("env-ready t=" + Program.Boot.ElapsedMilliseconds));
-            await _webView.EnsureCoreWebView2Async(environment);
-            return _webView.CoreWebView2;
+
+            // 强杀/崩溃会留下孤儿 msedgewebview2 进程，它仍锁着数据目录，
+            // 这时创建控制器会抛 ERROR_BUSY(0x800700AA)。孤儿通常几秒内自己退完，
+            // 等一等比直接弹框友好得多。
+            // 注：csc 是 C# 5，catch 块里不能 await，所以 Delay 放在 try 外面。
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await _webView.EnsureCoreWebView2Async(environment);
+                    return _webView.CoreWebView2;
+                }
+                catch (COMException ex)
+                {
+                    if (attempt > RetryLimit || !IsTransient(ex)) throw;
+                    Log("init-busy", new Exception("hr=" + ((uint)ex.HResult).ToString("X8") +
+                        " attempt=" + attempt + " t=" + Program.Boot.ElapsedMilliseconds));
+                }
+                await Task.Delay(500 * attempt);
+            }
+        }
+
+        // 目录被占用：等一会儿再来就行，不是真错误
+        private const int RetryLimit = 4;
+
+        private static bool IsTransient(COMException ex)
+        {
+            return (uint)ex.HResult == 0x800700AA;   // ERROR_BUSY：目录被占
+        }
+
+        // 重试用尽还是占用：换一个一次性临时目录重新来过。
+        // 对只读查看器来说丢掉缓存没有任何损失，总比停在错误页强。
+        private async Task<CoreWebView2> EnsureCoreWithFallbackAsync()
+        {
+            try
+            {
+                return await EnsureCoreAsync();
+            }
+            catch (COMException ex)
+            {
+                if (!IsTransient(ex)) throw;
+                Log("init-fallback", ex);
+            }
+
+            // 兜底目录不能放 %TEMP%：会话进程是 Low 完整性，写用户 Temp 会被拒
+            // （UnauthorizedAccessException）。exe 目录旁的 mdviewer-temp 已验证可写，
+            // 和临时 html 用同一个父目录，退出时一起清。
+            try { Directory.CreateDirectory(TempDir); CleanStaleTemp(TempDir); } catch { }
+            _fallbackDir = Path.Combine(TempDir,
+                "data-" + Process.GetCurrentProcess().Id);
+            var env = await CreateEnvironmentAsync(_fallbackDir);
+            _envTask = Task.FromResult(env);
+            _coreTask = null;
+            return await EnsureCoreAsync();
         }
 
         private void ShowWelcome()
@@ -291,7 +395,7 @@ namespace MdViewer
                     return;
                 }
 
-                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mdviewer-temp");
+                string dir = TempDir;
                 Directory.CreateDirectory(dir);
                 CleanStaleTemp(dir);
 
@@ -320,6 +424,23 @@ namespace MdViewer
                 if (alive) continue;
 
                 try { File.Delete(old); } catch { }
+            }
+
+            // 兜底数据目录同理：强杀/崩溃过的进程会留下 mdviewer-temp\data-<pid>。
+            // 退出时删不掉是常态（WebView2 子进程还锁着），所以下次启动顺手扫掉。
+            foreach (string old in Directory.GetDirectories(dir, "data-*"))
+            {
+                string name = Path.GetFileName(old).Substring(5);
+                int pid;
+                if (!int.TryParse(name, out pid)) continue;
+                if (pid == self) continue;
+
+                bool alive;
+                try { using (Process.GetProcessById(pid)) { alive = true; } }
+                catch { alive = false; }
+                if (alive) continue;
+
+                try { Directory.Delete(old, true); } catch { }
             }
         }
 
