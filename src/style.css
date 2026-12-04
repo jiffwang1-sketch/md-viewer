@@ -18,6 +18,15 @@
   --panel-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
   --tool-bg: rgba(255, 255, 255, 0.9);
   --tool-hover: #f1f3f5;
+  --tok-comment: #6e7781;
+  --tok-punct: #57606a;
+  --tok-string: #0a3069;
+  --tok-keyword: #cf222e;
+  --tok-number: #0550ae;
+  --tok-function: #8250df;
+  --tok-class: #953800;
+  --tok-operator: #cf222e;
+  --tok-var: #953800;
 }
 
 html.dark {
@@ -40,6 +49,15 @@ html.dark {
   --panel-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
   --tool-bg: rgba(38, 41, 45, 0.92);
   --tool-hover: #2f3338;
+  --tok-comment: #8b949e;
+  --tok-punct: #8b949e;
+  --tok-string: #a5d6ff;
+  --tok-keyword: #ff7b72;
+  --tok-number: #79c0ff;
+  --tok-function: #d2a8ff;
+  --tok-class: #ffa657;
+  --tok-operator: #ff7b72;
+  --tok-var: #ffa657;
 }
 
 * { box-sizing: border-box; }
@@ -55,38 +73,40 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   font-size: 16px;
-  line-height: 1.75;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-wrap: break-word;
 }
 
 .md-body {
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 48px 56px 96px;
+  width: 100%;
+  margin: 0;
+  padding: 64px 104px 64px 56px;
 }
 
 @media (max-width: 720px) {
-  .md-body { padding: 28px 22px 64px; }
+  .md-body {
+    padding: 20px 24px 32px 24px;
+  }
 }
 
 h1, h2, h3, h4, h5, h6 {
   color: var(--fg);
   font-weight: 650;
   line-height: 1.35;
-  margin: 1.7em 0 0.55em;
+  margin: 1.5em 0 0.5em;
   letter-spacing: -0.01em;
 }
 
-h1 { font-size: 1.9em; margin-top: 0.4em; }
+h1 { font-size: 1.9em; margin-top: 0.3em; }
 h2 { font-size: 1.45em; }
 h3 { font-size: 1.2em; }
 h4 { font-size: 1.05em; }
 h5 { font-size: 1em; }
 h6 { font-size: 1em; color: var(--fg-soft); }
 
-p { margin: 0.7em 0; }
+p { margin: 0.62em 0; }
 
 a {
   color: var(--accent);
@@ -255,6 +275,17 @@ kbd {
   background: var(--code-bg);
   color: var(--fg);
 }
+
+/* Prism 语法着色 */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--tok-comment); font-style: italic; }
+.token.punctuation { color: var(--tok-punct); }
+.token.namespace { opacity: 0.7; }
+.token.property, .token.tag, .token.boolean, .token.number, .token.constant, .token.symbol, .token.deleted { color: var(--tok-number); }
+.token.selector, .token.attr-name, .token.string, .token.char, .token.builtin, .token.inserted { color: var(--tok-string); }
+.token.operator, .token.entity, .token.url, .language-css .token.string, .style .token.string { color: var(--tok-operator); }
+.token.atrule, .token.attr-value, .token.keyword { color: var(--tok-keyword); }
+.token.function, .token.class-name { color: var(--tok-function); }
+.token.regex, .token.important, .token.variable { color: var(--tok-var); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb {

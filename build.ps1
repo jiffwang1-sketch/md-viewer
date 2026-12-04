@@ -47,7 +47,8 @@ $cscArgs = @(
     "/utf8output",
     ("/win32icon:" + $icon),
     ("/out:" + (Join-Path $out "MdViewer.exe")),
-    ("/resource:" + (Join-Path $src "style.css") + ",MdViewer.style.css")
+    ("/resource:" + (Join-Path $src "style.css") + ",MdViewer.style.css"),
+    ("/resource:" + (Join-Path $src "prism-bundle.js") + ",MdViewer.prism.js")
 )
 foreach ($dll in $runtimeDlls) {
     $cscArgs += ("/resource:" + (Join-Path $lib $dll))

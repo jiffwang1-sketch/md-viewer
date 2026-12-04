@@ -23,7 +23,7 @@ namespace MdViewer
         public ViewerForm(string path)
         {
             Text = "md-viewer";
-            ClientSize = new Size(1080, 800);
+            ClientSize = new Size(1024, 768);
             MinimumSize = new Size(480, 360);
             StartPosition = FormStartPosition.CenterScreen;
             AllowDrop = true;

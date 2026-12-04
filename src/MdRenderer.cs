@@ -60,6 +60,7 @@ namespace MdViewer
                 "</div>" +
                 "<script>" + FindScript + "</script>" +
                 "<script>" + UiScript + "</script>" +
+                "<script>" + LoadPrism() + "</script>" +
                 "</body></html>";
         }
 
@@ -247,6 +248,17 @@ namespace MdViewer
 
             using (var stream = Assembly.GetExecutingAssembly()
                        .GetManifestResourceStream("MdViewer.style.css"))
+            {
+                if (stream == null) return "";
+                using (var reader = new StreamReader(stream))
+                    return reader.ReadToEnd();
+            }
+        }
+
+        private static string LoadPrism()
+        {
+            using (var stream = Assembly.GetExecutingAssembly()
+                       .GetManifestResourceStream("MdViewer.prism.js"))
             {
                 if (stream == null) return "";
                 using (var reader = new StreamReader(stream))
