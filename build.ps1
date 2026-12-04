@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src  = Join-Path $root "src"
 $lib  = Join-Path $root "lib"
@@ -12,16 +12,36 @@ if (!(Test-Path $csc)) { throw "找不到 csc.exe：$csc" }
 Get-Process MdViewer -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 
-# 准备依赖（从 pkgs\<包>\ 解包目录取）
+# 准备依赖。两条路，先试 pkgs\（本地开发用），没有就退到 tests\ 里的 dll 副本。
+# 这样新克隆下来的仓库（pkgs\ 被 gitignore 掉了，69MB 不进仓库）也能直接构建。
 New-Item -ItemType Directory -Force -Path $lib, $out | Out-Null
-Copy-Item (Join-Path $pkgs "webview2\lib\net462\Microsoft.Web.WebView2.Core.dll")      $lib -Force
-Copy-Item (Join-Path $pkgs "webview2\lib\net462\Microsoft.Web.WebView2.WinForms.dll") $lib -Force
-Copy-Item (Join-Path $pkgs "markdig\lib\net462\Markdig.dll")                          $lib -Force
-Copy-Item (Join-Path $pkgs "webview2\runtimes\win-x64\native\WebView2Loader.dll")     $lib -Force
-Copy-Item (Join-Path $pkgs "system.memory\lib\net462\System.Memory.dll")              $lib -Force
-Copy-Item (Join-Path $pkgs "system.buffers-4.6.1\lib\net462\System.Buffers.dll")            $lib -Force
-Copy-Item (Join-Path $pkgs "system.numerics.vectors-4.6.1\lib\net462\System.Numerics.Vectors.dll") $lib -Force
-Copy-Item (Join-Path $pkgs "system.runtime.compilerservices.unsafe-6.1.2\lib\net462\System.Runtime.CompilerServices.Unsafe.dll") $lib -Force
+
+$depMap = @(
+    @{ Name = "Microsoft.Web.WebView2.Core.dll";      Pkg = "webview2\lib\net462\Microsoft.Web.WebView2.Core.dll" },
+    @{ Name = "Microsoft.Web.WebView2.WinForms.dll"; Pkg = "webview2\lib\net462\Microsoft.Web.WebView2.WinForms.dll" },
+    @{ Name = "Markdig.dll";                          Pkg = "markdig\lib\net462\Markdig.dll" },
+    @{ Name = "WebView2Loader.dll";                   Pkg = "webview2\runtimes\win-x64\native\WebView2Loader.dll" },
+    @{ Name = "System.Memory.dll";                    Pkg = "system.memory\lib\net462\System.Memory.dll" },
+    @{ Name = "System.Buffers.dll";                   Pkg = "system.buffers-4.6.1\lib\net462\System.Buffers.dll" },
+    @{ Name = "System.Numerics.Vectors.dll";          Pkg = "system.numerics.vectors-4.6.1\lib\net462\System.Numerics.Vectors.dll" },
+    @{ Name = "System.Runtime.CompilerServices.Unsafe.dll"; Pkg = "system.runtime.compilerservices.unsafe-6.1.2\lib\net462\System.Runtime.CompilerServices.Unsafe.dll" }
+)
+
+$missing = @()
+foreach ($dep in $depMap) {
+    $fromPkg  = Join-Path $pkgs $dep.Pkg
+    $fromTest = Join-Path (Join-Path $root "tests") $dep.Name
+    if (Test-Path $fromPkg) {
+        Copy-Item $fromPkg $lib -Force
+    } elseif (Test-Path $fromTest) {
+        Copy-Item $fromTest $lib -Force
+    } else {
+        $missing += $dep.Name
+    }
+}
+if ($missing.Count -gt 0) {
+    throw ("缺少依赖：" + ($missing -join ", ") + "`n从 NuGet 下载对应 nupkg 解压到 pkgs\，或把它们放进 tests\")
+}
 
 $sources = Get-ChildItem $src -Filter *.cs | ForEach-Object { $_.FullName }
 
