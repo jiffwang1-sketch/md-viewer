@@ -223,12 +223,23 @@ namespace MdViewer
                 LoadFile(files[0]);
         }
 
+        private void ShowFindBar()
+        {
+            if (_webView.CoreWebView2 != null)
+                _webView.CoreWebView2.ExecuteScriptAsync("window.mdFind && window.mdFind.show();");
+        }
+
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Control && e.KeyCode == Keys.O)
             {
                 e.SuppressKeyPress = true;
                 OpenFileDialog();
+            }
+            else if (e.Control && e.KeyCode == Keys.F)
+            {
+                e.SuppressKeyPress = true;
+                ShowFindBar();
             }
             else if (e.KeyCode == Keys.F5)
             {
