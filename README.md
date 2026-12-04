@@ -6,6 +6,13 @@
 
 ![MdViewer 截图](assets/screenshot.png)
 
+<details>
+<summary>深色模式 + 全文搜索</summary>
+
+![深色模式与搜索](assets/screenshot-dark.png)
+
+</details>
+
 ## 为什么再做一个
 
 - **VS Code / Typora 太重**：开编辑器、开项目、等它启动。这里双击就到。
