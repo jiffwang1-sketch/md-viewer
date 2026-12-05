@@ -106,26 +106,42 @@ namespace MdViewer
             }
         }
 
+        // 后台取到的图标先放这里，UI 线程拿到就设上。后台线程只写 _icon，
+        // 不直接碰窗口：句柄还没建时 BeginInvoke 会抛，异常一吞图标就永远没了。
+        private volatile Icon _icon;
+        private bool _iconApplied;
+
         private void LoadIconAsync()
         {
             string exe = Application.ExecutablePath;
             Task.Run(() =>
             {
-                try
-                {
-                    using (var ico = Icon.ExtractAssociatedIcon(exe))
-                    {
-                        if (ico == null) return;
-                        var copy = (Icon)ico.Clone();
-                        BeginInvoke((Action)(() =>
-                        {
-                            try { if (!IsDisposed) Icon = copy; }
-                            catch { }
-                        }));
-                    }
-                }
+                Icon ico = null;
+                try { ico = Icon.ExtractAssociatedIcon(exe); }
+                catch { }
+                if (ico == null) return;
+
+                _icon = ico;
+                // 句柄已经建好的话立刻交回 UI 线程；没建的话由 OnHandleCreated 兜底
+                try { BeginInvoke((Action)ApplyIconIfReady); }
                 catch { }
             });
+        }
+
+        private void ApplyIconIfReady()
+        {
+            if (_iconApplied || IsDisposed) return;
+            Icon ico = _icon;
+            if (ico == null) return;
+            _iconApplied = true;
+            try { Icon = ico; }
+            catch { }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyIconIfReady();
         }
 
         // 数据目录：正常情况用 LocalAppData；传 overrideDir 时走指定目录（磁盘被占用时的兜底）
@@ -200,7 +216,12 @@ namespace MdViewer
                 };
                 core.NavigationCompleted += (s, e) =>
                 {
-                    Log("nav-done", new Exception("status=" + e.WebErrorStatus + " ok=" + e.IsSuccess + " t=" + Program.Boot.ElapsedMilliseconds));
+                    // 正常导航每次都会成功，全记下来会把日志刷满、埋掉真错误。
+                    // 成功只在 verbose 下记，失败一定记。
+                    if (!e.IsSuccess)
+                        Log("nav-fail", new Exception("status=" + e.WebErrorStatus + " t=" + Program.Boot.ElapsedMilliseconds));
+                    else if (Program.Verbose)
+                        Log("nav-done", new Exception("t=" + Program.Boot.ElapsedMilliseconds));
                     if (e.IsSuccess)
                         core.ExecuteScriptAsync("window.scrollTo(0, 0);");
                 };
@@ -446,10 +467,11 @@ namespace MdViewer
 
         private static void Log(string tag, Exception ex)
         {
-            // 只记错误；启动计时这类诊断日志放到 verbose 模式下
+            // 只记错误；启动计时、正常导航这类诊断日志放到 verbose 模式下
             bool verbose = Program.Verbose;
             if (!verbose && tag == "timing") return;
             if (!verbose && tag == "nav-start") return;
+            if (!verbose && tag == "nav-done") return;
             if (!verbose && tag == "markdig-ms") return;
             try
             {

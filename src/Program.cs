@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace MdViewer
@@ -124,23 +125,41 @@ namespace MdViewer
             }
             catch { }
 
-            string dir = null;
+            // 每次重新编译 exe 的写时间就变，runtime-<stamp> 也跟着换新目录。
+            // 旧的没人清就会一直涨，所以顺手扫掉；正在被别的实例用着的删不掉，跳过即可。
+            string root = null;
             try
             {
-                dir = Path.Combine(
+                root = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "MdViewer", "runtime-" + stamp);
-                Directory.CreateDirectory(dir);
+                    "MdViewer");
             }
-            catch
+            catch { }
+
+            string dir = null;
+            if (root != null)
             {
+                try { dir = Path.Combine(root, "runtime-" + stamp); } catch { }
+            }
+
+            // 只看 CreateDirectory 会误判：目录已存在时它对 Low 完整性进程也「静默成功」，
+            // 真写文件才抛 UnauthorizedAccessException。判错了后面解包就全炸，
+            // 所以这里用真写探针，写不进就退到 exe 旁边。
+            if (dir == null || !CanWrite(dir))
+            {
+                // 兜底目录也带 stamp：直接往 .runtime 根下丢 dll 的话，
+                // 下次换了依赖版本还会命中旧文件（下面 File.Exists 会跳过），
+                // 新旧 dll 混着用比慢一点糟得多。
                 try
                 {
-                    dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".runtime");
-                    Directory.CreateDirectory(dir);
+                    dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".runtime", "runtime-" + stamp);
+                    if (!CanWrite(dir)) return null;
+                    CleanStaleRuntimes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".runtime"), "runtime-" + stamp);
                 }
                 catch { return null; }
             }
+
+            if (root != null) CleanStaleRuntimes(root, "runtime-" + stamp);
 
             try
             {
@@ -159,6 +178,38 @@ namespace MdViewer
             }
             catch { }
             return dir;
+        }
+
+        // 清掉过期的 runtime-<stamp>：只有解锁不了的（说明正被别的实例加载）才留着。
+        // 后台跑，删不掉也无所谓，不拖启动。
+        private static void CleanStaleRuntimes(string root, string keep)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    foreach (string old in Directory.GetDirectories(root, "runtime-*"))
+                    {
+                        if (string.Equals(Path.GetFileName(old), keep, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        try { Directory.Delete(old, true); } catch { }
+                    }
+                }
+                catch { }
+            });
+        }
+
+        private static bool CanWrite(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".wtest-" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(probe, "x");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

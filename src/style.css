@@ -283,7 +283,10 @@ kbd {
 }
 
 /* Prism 语法着色 */
-.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--tok-comment); font-style: italic; }
+/* 代码注释不用斜体：中文没有真斜体，Chromium 只能拿正体硬切一刀，
+   正文 16px 还扛得住，代码这块 13.76px 又密，一斜就糊成一片。
+   注释本来颜色就比正文浅一档，够区分了。 */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--tok-comment); }
 .token.punctuation { color: var(--tok-punct); }
 .token.namespace { opacity: 0.7; }
 .token.property, .token.tag, .token.boolean, .token.number, .token.constant, .token.symbol, .token.deleted { color: var(--tok-number); }
