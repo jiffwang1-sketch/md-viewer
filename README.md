@@ -33,6 +33,34 @@
 - **本地图片**：相对路径正常显示，不用把图片传到网上。
 - **中文排版**：行高、段间距、标题字重、表格细线都按中文阅读习惯调过。
 
+### 安全性：md 里的原始 HTML 不执行
+
+Markdown 允许直接写 HTML，这个查看器**故意关掉了它**（Markdig 的 `DisableHtml()`）。
+也就是说文档里手写的 `<script>`、`<img onerror=...>`、`<iframe>` 一律当成纯文本显示，不会执行。
+
+理由很实际：打开文件时，程序会把**文件所在目录**映射成 `md.local` 并授予读权限，
+好让文档里的相对路径图片能显示。如果不关 HTML，别人发来的一个 `.md` 就能读走那个目录、
+读走浏览器存储、往外发请求——「不联网、不上传」对文档内容就不成立了。
+
+代价：文档里手写的 `<br>`、`<sub>`、`<sup>`、`<img>` 会显示成文本。
+标准 Markdown 语法（`![](pic.png)`、`**粗体**`、表格等）不受影响。
+
+### 快捷键
+
+| 按键 | 作用 |
+|------|------|
+| `Esc` | 关闭窗口（搜索框开着时先收搜索框） |
+| `Ctrl` + `O` | 打开文件 |
+| `Ctrl` + `F` | 全文搜索，`Enter` / `Shift+Enter` 上下跳转 |
+| `F5` | 重新渲染当前文件 |
+
+### 换一套样式
+
+在 exe 旁边放一个 `md-viewer.css`，程序会优先读它而不是内嵌的那份。
+文件不存在就照常用内嵌的，所以放错了名字不会有任何影响。
+
+注意这份 CSS 只管**排版和配色**。搜索、目录、主题切换这些逻辑在 JS 里，改 CSS 动不了。
+
 ### 能开多大的文件
 
 不只是「能打开」，是「能正常用」。
@@ -55,6 +83,44 @@ New-Item -Path 'HKCU:\Software\Classes\MdViewer.md\shell\open\command' -Force | 
 Set-ItemProperty -Path 'HKCU:\Software\Classes\MdViewer.md\shell\open\command' -Name '(default)' -Value ('"' + $exe + '" "%1"')
 Set-ItemProperty -Path 'HKCU:\Software\Classes\.md' -Name '(default)' -Value 'MdViewer.md'
 ```
+
+## 出了问题上哪看
+
+日志都写在 **exe 所在目录**（不是 `%TEMP%`，也不是 `%LocalAppData%`）：
+
+| 文件 | 内容 | 什么时候有 |
+|------|------|-----------|
+| `mdviewer-error.log` | 打开失败、导航失败、WebView2 进程崩溃 | 出错时 |
+| `mdviewer-crash.log` | 未捕获异常 | 崩溃时 |
+| `mdviewer-boot.log` | 启动各阶段耗时 | 只在 verbose 模式下 |
+| `mdviewer-resolve.log` | 程序集加载过程 | 只在 verbose 模式下 |
+
+后两个默认不写。要开 verbose，在 exe 旁边建一个**空文件**，名字就叫 `verbose`（没有扩展名）。
+
+另外 `mdviewer-temp\` 是临时目录（超大文档的 html、兜底数据目录），正常退出会自己清掉。
+程序被强杀会留下，下次启动会自动扫掉。
+
+## 开发
+
+### 演示文档
+
+`docs/demo.md` 是一份覆盖了表格、代码块、引用、锚点链接的样例文档，
+改完渲染逻辑拿它过一遍最快。直接拖进窗口，或者：
+
+```powershell
+.\build\MdViewer.exe .\docs\demo.md
+```
+
+### 重新生成图标
+
+图标由 `tools/make-icon.py` 生成（SVG + 全尺寸 PNG + ICO）。需要 Python 3 + Pillow + numpy，
+渲染借用系统里的 Edge 或 Chrome：
+
+```powershell
+python .\tools\make-icon.py
+```
+
+浏览器路径会自动找，找不到用环境变量 `MDVIEWER_EDGE` 指定 exe 的完整路径。
 
 ## 从源码构建
 
@@ -94,17 +160,19 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 C# / .NET Framework 4.8 / WinForms 做外壳，WebView2 负责渲染，Markdig 解析 Markdown。没有构建系统，`build.ps1` 里就是一条 `csc.exe` 命令行。
 
-三件事值得单独说：
+四件事值得单独说：
 
 **大文件不能走同一个管线。** Markdig 的 `UseAutoIdentifiers()` 在一万五千个标题上是 O(n²)，要 11 秒。所以超过 100 万字符的文档切到精简管线，同一份文档 831 毫秒。
 
-**`NavigateToString` 有 2 MB 上限。** 超过会直接抛异常。大文件的 HTML 先写进 exe 旁边的临时文件，再用 `file://` 导航，退出时删掉。
+**`NavigateToString` 有 2 MB 上限，而且是按字节算。** 超过会直接抛异常。大文件的 HTML 先写进 exe 旁边的临时文件，再用 `file://` 导航，退出时删掉。判断阈值必须用 UTF-8 字节数而不是字符数——中文一个字 3 字节，70 万字的文档按字符看才 0.7 M，按字节早就超了。这个曾经导致大段中文文档白屏。
 
 **WebView2 的数据目录不总是可写。** 从带 Low 完整性标签的目录启动（比如挂在沙箱里的工作盘），进程写不进 `%LocalAppData%`，controller 创建会失败，报 `0x8000FFFF`。所以启动时做的不是「尝试建目录」，而是真写一个探针文件验证可写，不能写就换到 exe 旁边的目录。
 
+**Esc 走的是页面消息，不是宿主按键。** 窗口开了 `KeyPreview`，Form 会抢在 WebView2 前面拿到按键。如果在 `OnKeyDown` 里直接关窗口，搜索框开着时按 Esc 就没法先收搜索框。所以由页面判断当前状态，需要关窗口时 `postMessage` 通知宿主。
+
 ## 版本
 
-版本号按提交顺序走，从 `1.0.0` 到现在的 `1.0.8`，每个版本都打了 tag。
+版本号按提交顺序走，从 `1.0.0` 到现在的 `1.0.9`，每个版本都打了 tag。
 
 - `1.0.0` 能打开
 - `1.0.1` 定调：只读查看器，不打算变成编辑器
@@ -115,6 +183,7 @@ C# / .NET Framework 4.8 / WinForms 做外壳，WebView2 负责渲染，Markdig �
 - `1.0.6` 搜索重构 + 一批健壮性修复
 - `1.0.7` 修 WebView2 数据目录不可写导致的启动失败
 - `1.0.8` 彩色图标生效、代码注释不再用斜体（中文斜体糊）、日志不再被正常导航刷满
+- `1.0.9` 修中文大文档白屏（上限按字节算）、md 里的原始 HTML 不再执行、Esc 关闭窗口
 
 ## 制作分工
 
