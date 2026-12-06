@@ -53,6 +53,8 @@ namespace MdViewer
         {
             public string FullPath;
             public string Html;
+            // 走的是不是大文件管线。之前算了没人读，Render 内部又按 text.Length 重算一遍，
+            // 两处口径一旦分家就会「关了大文件特性却没开」或反过来。现在统一由这里给。
             public bool Large;
             public long RenderMs;
         }
@@ -65,26 +67,29 @@ namespace MdViewer
             using (var reader = new StreamReader(full, new System.Text.UTF8Encoding(false, false), true))
                 text = reader.ReadToEnd();
 
+            bool large = text.Length > LargeCharThreshold;
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            string html = Render(text);
+            string html = Render(text, large);
             return new RenderedDoc
             {
                 FullPath = full,
                 Html = html,
-                Large = text.Length > LargeCharThreshold,
+                Large = large,
                 RenderMs = sw.ElapsedMilliseconds
             };
         }
 
-        public static string Render(string markdown)
+        // large 传 null 时自己按长度判断；PrepareFile 已经算过的话直接传，省一次比较
+        public static string Render(string markdown, bool? large = null)
         {
             string text = markdown ?? "";
-            var pipe = text.Length > LargeCharThreshold ? LargePipeline : StandardPipeline;
+            bool isLarge = large ?? (text.Length > LargeCharThreshold);
+            var pipe = isLarge ? LargePipeline : StandardPipeline;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             string body = Markdown.ToHtml(text, pipe);
             long parseMs = sw.ElapsedMilliseconds;
             sw.Restart();
-            string html = Wrap(body, text.Length > LargeCharThreshold);
+            string html = Wrap(body, isLarge);
             long wrapMs = sw.ElapsedMilliseconds;
             if (Program.Verbose)
             {
