@@ -24,3 +24,19 @@ Prism.js 1.29.0 的源码（MIT）。`src/prism-bundle.js` 是从这里挑出需
 拼起来的成品，已编进 exe。平时用不到，只有要改高亮语言、重新拼 bundle 时才会翻。
 
 来源：https://github.com/PrismJS/prism/releases/tag/v1.29.0
+
+已按 `src/prism-bundle.js` 的实际内容裁剪过，只保留拼 bundle 用得到的部分
+（原来 597 个语言组件，现在 15 个）：
+
+| 类别 | 保留内容 |
+|---|---|
+| 核心 | `prism-core`、`prism-markup`、`prism-clike` |
+| 语言 | `css`、`javascript`、`bash`、`csharp`、`json`、`python`、`sql`、`markdown`、`ini`、`toml`、`yaml`、`powershell` |
+| 插件 | `plugins/file-highlight`（bundle 里唯一的插件） |
+| 元数据 | `prism.js`、`components.json`、`components.js`、`dependencies.js`、`package.json`、`LICENSE`、`CHANGELOG.md` |
+
+`themes/` 整个删了——高亮配色是 `src/style.css` 里自己写的，没用 Prism 的主题。
+
+要加新语言：从上面那个 release 地址下完整包，把对应 `components/prism-<lang>.js`
+和 `.min.js` 拷进 `components/`，再重拼 `src/prism-bundle.js`。
+裁掉的文件在 git 历史里都能找回来（`git log --diff-filter=D -- vendor/package`）。
