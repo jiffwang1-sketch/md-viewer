@@ -405,15 +405,33 @@ namespace MdViewer
             _mappedFolder = folder;
         }
 
+        // NavigateToString 的 HTML 上限是 2MB，按 UTF-8 字节算，不是字符数。
+        // 留一截余量，别顶着上限跑。
+        private const int NavigateStringByteLimit = 1500000;
+
         private void Navigate(string html)
         {
             try
             {
-                // NavigateToString 的 HTML 有 2MB 上限，超过会白屏；大文件写临时文件再导航。
-                if (html.Length < 1500000)
+                // 超限会直接抛异常。不能只靠长度预判：这里万一抛了也不能停在白屏，
+                // 所以 NavigateToString 单独包一层，失败照样落到下面的临时文件路径。
+                // 不能用 html.Length 估：中文 1 个字符 = 3 个 UTF-8 字节，
+                // 70 万字的纯中文文档按字符看才 0.7M，按字节已经 2M 出头了。
+                // 快速通道：1 个 UTF-16 字符最多编码成 3 个 UTF-8 字节（代理对是 2 字符 4 字节），
+                // 所以字符数不到上限的 1/3 时必然安全，省掉一次全串扫描。
+                bool fitsInString = html.Length * 3 <= NavigateStringByteLimit ||
+                                    Encoding.UTF8.GetByteCount(html) < NavigateStringByteLimit;
+                if (fitsInString)
                 {
-                    _webView.NavigateToString(html);
-                    return;
+                    try
+                    {
+                        _webView.NavigateToString(html);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("navigate-string", ex);   // 预判没拦住（比如上限口径和文档不一样），继续走兜底
+                    }
                 }
 
                 string dir = TempDir;

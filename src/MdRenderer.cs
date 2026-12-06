@@ -10,6 +10,12 @@ namespace MdViewer
         // 走大文件管线（关掉 AutoIdentifiers、按需高亮）的阈值：按字符算
         public const int LargeCharThreshold = 1000000;
 
+        // DisableHtml：md 里的原始 HTML 一律降级成文本。
+        // 不加的话，别人发来的 .md 里塞个 <script> 就能在打开时执行——而 MapFolder 把
+        // 文件所在目录整个映射成了 md.local 且给了 Allow 读权限，等于把那个目录
+        // 交给页面里的脚本随便读。README 说「不联网、不上传」指的是程序自己，
+        // 文档内容必须同样可信才行，所以这里在解析层就掐掉。
+        // 代价：md 里手写的 <br> / <sub> / <img> 会变成纯文本（标准 md 语法不受影响）。
         private static readonly MarkdownPipeline StandardPipeline =
             new MarkdownPipelineBuilder()
                 .UsePipeTables()
@@ -18,10 +24,12 @@ namespace MdViewer
                 .UseTaskLists()
                 .UseAutoLinks()
                 .UseFootnotes()
+                .DisableHtml()
                 .Build();
 
         // AutoIdentifiers 对大量标题是 O(n²) 级别（实测 1.5 万标题 11 秒），
         // 大文件关闭它换速度；目录用 UiScript 的 fallback id 即可。
+        // DisableHtml 的理由同 StandardPipeline。
         private static readonly MarkdownPipeline LargePipeline =
             new MarkdownPipelineBuilder()
                 .UsePipeTables()
@@ -29,6 +37,7 @@ namespace MdViewer
                 .UseTaskLists()
                 .UseAutoLinks()
                 .UseFootnotes()
+                .DisableHtml()
                 .Build();
 
         public static void Warmup()
