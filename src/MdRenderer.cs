@@ -278,10 +278,9 @@ namespace MdViewer
     if (e.key === 'Enter') {
       e.preventDefault();
       if (e.shiftKey) activate(active - 1, true); else activate(active + 1, true);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      hide();
     }
+    // Escape 不在这里处理：交给下面 document 级的监听统一判断，
+    // 免得「搜索框开着按 Esc」先被输入框吞掉、关不掉窗口。
   });
   document.getElementById('md-find-next').addEventListener('click', function () { activate(active + 1, true); });
   document.getElementById('md-find-prev').addEventListener('click', function () { activate(active - 1, true); });
@@ -290,6 +289,15 @@ namespace MdViewer
     if (e.ctrlKey && (e.key === 'f' || e.key === 'F')) {
       e.preventDefault();
       show();
+      return;
+    }
+    if (e.key === 'Escape') {
+      // 搜索框开着：先收搜索框。关着：整个窗口关掉（README 承诺的「按 Esc 就没了」）。
+      // 放页面里判断是因为 Form 的 KeyPreview 会抢在 WebView2 前面拿到按键，
+      // 在宿主那边关窗口的话，搜索框开着时也会直接把窗口关了。
+      e.preventDefault();
+      if (!bar.hidden) { hide(); return; }
+      try { window.chrome.webview.postMessage('md-close'); } catch (err) {}
     }
   });
   window.mdFind = { show: show, hide: hide };

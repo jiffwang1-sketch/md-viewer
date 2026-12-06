@@ -198,6 +198,9 @@ namespace MdViewer
                 settings.AreDevToolsEnabled = false;
                 settings.IsZoomControlEnabled = true;
                 settings.AreDefaultContextMenusEnabled = true;
+                // 页面按 Esc 时靠 postMessage 通知宿主关窗口。默认就是 true，
+                // 显式写出来是因为这条链路一断 Esc 就静默失效，注释里点明依赖关系。
+                settings.IsWebMessageEnabled = true;
 
                 _webView.DefaultBackgroundColor = Color.White;
 
@@ -232,6 +235,15 @@ namespace MdViewer
                 {
                     e.Handled = true;
                     OpenExternal(e.Uri);
+                };
+                // 页面按 Esc 时发 'md-close' 过来（搜索框开着时它会先收搜索框，不会发）。
+                // 不在 Form 的 KeyDown 里关窗口：KeyPreview 会抢在 WebView2 之前拿到按键，
+                // 那样搜索框开着时按 Esc 也直接把窗口关了。
+                core.WebMessageReceived += (s, e) =>
+                {
+                    string msg;
+                    try { msg = e.TryGetWebMessageAsString(); } catch { return; }
+                    if (msg == "md-close") Close();
                 };
 
                 _ready = true;
